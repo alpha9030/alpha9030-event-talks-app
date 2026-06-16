@@ -16,6 +16,10 @@ const drawerCount = document.getElementById('drawer-count');
 const btnDrawerTweet = document.getElementById('btn-drawer-tweet');
 const btnDrawerClear = document.getElementById('btn-drawer-clear');
 
+// Theme & Export elements
+const themeToggleBtn = document.getElementById('theme-toggle');
+const exportCsvBtn = document.getElementById('export-csv-btn');
+
 // Twitter Composer Modal DOM Elements
 const composerModal = document.getElementById('composer-modal');
 const tweetTextarea = document.getElementById('tweet-textarea');
@@ -62,6 +66,23 @@ function setupEventListeners() {
 
   // Drawer Action: Tweet Compilation
   btnDrawerTweet.addEventListener('click', tweetSelection);
+
+  // Export to CSV Action
+  exportCsvBtn.addEventListener('click', exportToCSV);
+
+  // Theme Toggle Actions
+  const savedTheme = localStorage.getItem('theme') || 'dark';
+  document.documentElement.setAttribute('data-theme', savedTheme);
+  updateThemeIcons(savedTheme);
+
+  themeToggleBtn.addEventListener('click', () => {
+    const currentTheme = document.documentElement.getAttribute('data-theme');
+    const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', newTheme);
+    localStorage.setItem('theme', newTheme);
+    updateThemeIcons(newTheme);
+    showToast(`Swapped to ${newTheme} mode!`);
+  });
 
   // Composer Modal Actions
   btnCloseModal.addEventListener('click', closeComposer);
@@ -190,6 +211,10 @@ function renderFeed() {
             ${item.html}
           </div>
           <div class="card-actions">
+            <button class="btn-card-action btn-copy" data-id="${itemId}">
+              <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+              Copy
+            </button>
             <button class="btn-card-action btn-tweet" data-id="${itemId}">
               <svg viewBox="0 0 24 24"><path d="M23.953 4.57a10 10 0 01-2.825.775 4.958 4.958 0 002.163-2.723c-.951.555-2.005.959-3.127 1.184a4.92 4.92 0 00-8.384 4.482C7.69 8.095 4.067 6.13 1.64 3.162a4.822 4.822 0 00-.666 2.475c0 1.71.87 3.213 2.188 4.096a4.904 4.904 0 01-2.228-.616v.06a4.923 4.923 0 003.946 4.827 4.996 4.996 0 01-2.212.085 4.936 4.936 0 004.604 3.417 9.867 9.867 0 01-6.102 2.105c-.39 0-.779-.023-1.17-.067a13.995 13.995 0 007.557 2.209c9.053 0 13.998-7.496 13.998-13.985 0-.21 0-.42-.015-.63A9.935 9.935 0 0024 4.59z"/></svg>
               Tweet
@@ -222,6 +247,18 @@ function renderFeed() {
       tweetBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         tweetSingleItem(entry.date, item, entry.link);
+      });
+
+      // Individual Copy button
+      const copyBtn = card.querySelector('.btn-copy');
+      copyBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        navigator.clipboard.writeText(item.text).then(() => {
+          showToast("Copied to clipboard!");
+        }).catch(err => {
+          console.error("Copy failed:", err);
+          showToast("Failed to copy", "error");
+        });
       });
 
       listContainer.appendChild(card);
@@ -455,4 +492,93 @@ function showToast(message, type = 'success') {
       toast.remove();
     }, 300);
   }, 3500);
+}
+
+// Theme Toggle helper
+function updateThemeIcons(theme) {
+  const sunIcon = themeToggleBtn.querySelector('.sun-icon');
+  const moonIcon = themeToggleBtn.querySelector('.moon-icon');
+  if (theme === 'dark') {
+    sunIcon.style.display = 'block';
+    moonIcon.style.display = 'none';
+  } else {
+    sunIcon.style.display = 'none';
+    moonIcon.style.display = 'block';
+  }
+}
+
+// Export visible or selected notes to CSV
+function exportToCSV() {
+  let itemsToExport = [];
+  
+  if (selectedItems.size > 0) {
+    selectedItems.forEach(id => {
+      const { entry, item } = getItemById(id);
+      itemsToExport.push({
+        date: entry.date,
+        type: item.type,
+        text: item.text,
+        link: entry.link
+      });
+    });
+  } else {
+    releaseNotes.forEach((entry) => {
+      entry.items.forEach((item) => {
+        const typeMatches = activeFilter === 'all' || item.type.toLowerCase() === activeFilter;
+        const searchMatches = searchQuery === '' || 
+                              item.text.toLowerCase().includes(searchQuery) || 
+                              item.type.toLowerCase().includes(searchQuery) ||
+                              entry.date.toLowerCase().includes(searchQuery);
+        if (typeMatches && searchMatches) {
+          itemsToExport.push({
+            date: entry.date,
+            type: item.type,
+            text: item.text,
+            link: entry.link
+          });
+        }
+      });
+    });
+  }
+  
+  if (itemsToExport.length === 0) {
+    showToast("No release notes to export!", "error");
+    return;
+  }
+  
+  const headers = ['Date', 'Type', 'Description', 'Link'];
+  const csvRows = [headers.join(',')];
+  
+  itemsToExport.forEach(row => {
+    const values = [
+      escapeCSV(row.date),
+      escapeCSV(row.type),
+      escapeCSV(row.text),
+      escapeCSV(row.link)
+    ];
+    csvRows.push(values.join(','));
+  });
+  
+  const csvString = csvRows.join('\n');
+  const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute("download", `bigquery_release_notes_${new Date().toISOString().slice(0,10)}.csv`);
+  link.style.visibility = 'hidden';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  
+  showToast(`Exported ${itemsToExport.length} entries to CSV!`);
+}
+
+function escapeCSV(str) {
+  if (str === null || str === undefined) return '';
+  let escaped = str.toString().replace(/"/g, '""');
+  if (escaped.includes(',') || escaped.includes('"') || escaped.includes('\n') || escaped.includes('\r')) {
+    escaped = `"${escaped}"`;
+  }
+  return escaped;
 }
